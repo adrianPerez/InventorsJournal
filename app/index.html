@@ -95,6 +95,19 @@
   .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
   .btn.danger { color: var(--danger); }
   .btn-group { display: flex; gap: 6px; align-items: center; }
+  .switcher { position: relative; }
+  #journalMenu {
+    position: absolute; top: calc(100% + 4px); left: 0; z-index: 10;
+    list-style: none; margin: 0; padding: 6px; min-width: 16em;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.18);
+  }
+  #journalMenu[hidden] { display: none; }
+  #journalMenu button {
+    display: block; width: 100%; text-align: left; border: 0; background: none;
+    padding: 8px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  }
+  #journalMenu button:hover, #journalMenu button:focus-visible { background: var(--selected); }
 
   /* ---------- sidebar ---------- */
   aside {
@@ -162,7 +175,10 @@
   <header>
     <div class="journal">
       <h1 id="journalName">Inventor's Journal</h1>
-      <button class="btn" id="switchBtn">⇄ Switch</button>
+      <div class="switcher">
+        <button class="btn" id="switchBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="journalMenu">⇄ Switch</button>
+        <ul id="journalMenu" role="menu" aria-label="Switch journal" hidden></ul>
+      </div>
     </div>
     <button class="btn primary" id="newBtn" title="New entry (Ctrl+N)">+ New entry</button>
     <div class="btn-group" role="group" aria-label="Text size">
@@ -175,7 +191,7 @@
       <option value="light">Theme: light</option>
       <option value="dark">Theme: dark</option>
     </select>
-    <button class="btn" id="exportBtn" title="Save a backup copy of every entry in both journals">Back up</button>
+    <button class="btn" id="exportBtn" title="Save a backup copy of every entry in every journal">Back up</button>
     <button class="btn" id="importBtn" title="Restore entries from a backup file">Restore</button>
     <input type="file" id="importFile" accept=".json,application/json" hidden>
   </header>
@@ -235,7 +251,18 @@
         '<p>This is a separate journal for your maker videos. Its entries are kept apart from your Inventor\'s Journal.</p>' +
         '<p>Press <strong>+ New entry</strong> (or Ctrl+N) to plan a video: the idea, the hook, the build steps, ' +
         'the shot list, and title and thumbnail ideas. <strong>Insert video outline</strong> fills in those headings for you.</p>' +
-        '<p>Every entry is dated automatically and saved as you type. <strong>Back up</strong> saves both journals.</p></div>'
+        '<p>Every entry is dated automatically and saved as you type. <strong>Back up</strong> saves every journal.</p></div>'
+    },
+    life: {
+      name: "Life Journal",
+      store: "inventorsJournal.life.entries.v1",
+      placeholder: "What happened today, and how do you feel about it?",
+      welcome:
+        '<div class="welcome"><h2>Life Journal</h2>' +
+        '<p>This is a separate journal for everything outside the workshop: your days, people, plans, ' +
+        'reflections, and what you\'re grateful for. Its entries are kept apart from your other journals.</p>' +
+        '<p>Press <strong>+ New entry</strong> (or Ctrl+N) to start writing.</p>' +
+        '<p>Every entry is dated automatically and saved as you type. <strong>Back up</strong> saves every journal.</p></div>'
     }
   };
 
@@ -280,14 +307,39 @@
   const changeSize = (d) => { prefs.fontSize = Math.min(30, Math.max(14, prefs.fontSize + d)); applyPrefs(); };
 
   // ---------- journal switching ----------
-  const otherJournal = () => Object.keys(JOURNALS).find(k => k !== journal);
+  // Ctrl+J steps to the next journal in this order; the Switch menu lists the others.
+  const nextJournal = () => { const k = Object.keys(JOURNALS); return k[(k.indexOf(journal) + 1) % k.length]; };
+  const menuItems = () => [...$("journalMenu").querySelectorAll("button")];
+  const closeMenu = (refocus) => {
+    if ($("journalMenu").hidden) return;
+    $("journalMenu").hidden = true;
+    $("switchBtn").setAttribute("aria-expanded", "false");
+    if (refocus) $("switchBtn").focus();
+  };
+  const openMenu = () => {
+    $("journalMenu").hidden = false;
+    $("switchBtn").setAttribute("aria-expanded", "true");
+    const items = menuItems();
+    if (items[0]) items[0].focus();
+  };
   const renderJournal = () => {
-    const name = JOURNALS[journal].name, other = JOURNALS[otherJournal()].name;
+    const name = JOURNALS[journal].name;
     $("journalName").textContent = name;
-    $("switchBtn").title = "Switch to " + other + " (Ctrl+J)";
-    $("switchBtn").setAttribute("aria-label", "Switch to " + other);
+    $("switchBtn").title = "Switch journal (Ctrl+J for " + JOURNALS[nextJournal()].name + ")";
+    $("switchBtn").setAttribute("aria-label", "Switch journal");
     $("journalPanel").setAttribute("aria-label", "Entries in " + name);
     $("search").placeholder = "Search " + name + "…";
+    const menu = $("journalMenu");
+    menu.textContent = "";
+    for (const key in JOURNALS) {
+      if (key === journal) continue;
+      const li = document.createElement("li"); li.setAttribute("role", "none");
+      const b = document.createElement("button");
+      b.setAttribute("role", "menuitem"); b.tabIndex = -1;
+      b.textContent = JOURNALS[key].name;
+      b.addEventListener("click", () => { closeMenu(false); switchJournal(key); });
+      li.appendChild(b); menu.appendChild(li);
+    }
   };
   const switchJournal = (key) => {
     if (!JOURNALS[key] || key === journal) return;
@@ -472,7 +524,16 @@
 
   // ---------- wiring ----------
   $("newBtn").addEventListener("click", newEntry);
-  $("switchBtn").addEventListener("click", () => switchJournal(otherJournal()));
+  $("switchBtn").addEventListener("click", () => $("journalMenu").hidden ? openMenu() : closeMenu(false));
+  $("switchBtn").addEventListener("keydown", (ev) => { if (ev.key === "ArrowDown") { ev.preventDefault(); openMenu(); } });
+  $("journalMenu").addEventListener("keydown", (ev) => {
+    const items = menuItems(), i = items.indexOf(document.activeElement);
+    if (ev.key === "Escape") { ev.preventDefault(); closeMenu(true); }
+    else if (ev.key === "ArrowDown") { ev.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    else if (ev.key === "Tab") closeMenu(false);
+  });
+  document.addEventListener("click", (ev) => { if (!ev.target.closest(".switcher")) closeMenu(false); });
   $("smallerBtn").addEventListener("click", () => changeSize(-2));
   $("largerBtn").addEventListener("click", () => changeSize(2));
   $("themeSel").addEventListener("change", (ev) => { prefs.theme = ev.target.value; applyPrefs(); });
@@ -486,7 +547,7 @@
     else if (ev.key === "=" || ev.key === "+") { ev.preventDefault(); changeSize(2); }
     else if (ev.key === "-") { ev.preventDefault(); changeSize(-2); }
     else if (ev.key === "f" || ev.key === "F") { ev.preventDefault(); $("search").focus(); }
-    else if (ev.key === "j" || ev.key === "J") { ev.preventDefault(); switchJournal(otherJournal()); }
+    else if (ev.key === "j" || ev.key === "J") { ev.preventDefault(); closeMenu(false); switchJournal(nextJournal()); }
   });
 
   applyPrefs();
